@@ -477,3 +477,32 @@ def test_handle_stop_holds_subagent_with_no_result_row(tmp_path, monkeypatch):
     agent_spans = [s for s in exp.get_finished_spans()
                    if s.attributes.get(spans.OI["KIND"]) == "AGENT"]
     assert len(agent_spans) == 1, "SessionEnd must flush the pending ask"
+
+
+def test_root_covers_a_final_tool_that_outlives_the_last_response():
+    """A turn interrupted after its last tool ends with the tool, not the assistant message."""
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from traceroot_observability import spans, transcript
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tool_use = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "make test"}}
+    turn = transcript.Turn(
+        user_msg={"timestamp": "2026-01-01T00:00:00Z", "message": {"content": "run the tests"}},
+        assistant_msgs=[{
+            "timestamp": "2026-01-01T00:00:01Z",
+            "requestId": "r1",
+            "message": {"model": "claude-opus-4-8", "content": [tool_use]},
+        }],
+        tool_results={"t1": {"content": "ok", "timestamp": "2026-01-01T00:01:01Z"}},
+    )
+
+    spans.build_ask_spans(provider.get_tracer("t"), [turn], "s", ("", ""), [], 1000)
+
+    by_name = {s.name: s for s in exporter.get_finished_spans()}
+    root, tool = by_name["Claude Code Turn"], by_name["Bash"]
+    assert root.end_time == tool.end_time
+    assert root.end_time - root.start_time == 61_000_000_000
