@@ -508,9 +508,11 @@ def test_root_covers_a_final_tool_that_outlives_the_last_response():
     assert root.end_time - root.start_time == 61_000_000_000
 
 
-def test_agent_span_covers_its_subagents_final_tool(tmp_path):
+def test_agent_span_covers_its_subagents_final_tool(tmp_path, monkeypatch):
     """A sub-agent interrupted after its last tool keeps its LLM span inside the Agent span."""
     from traceroot_observability import subagents
+
+    monkeypatch.setattr(state, "STATE_ROOT", tmp_path / "state")
 
     subagents_dir = tmp_path / "s" / "subagents"
     subagents_dir.mkdir(parents=True)
